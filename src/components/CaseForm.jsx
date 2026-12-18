@@ -110,13 +110,19 @@ export default function CaseForm({ activeCase, onClose }) {
   };
 
   const initialDispatches = (() => {
-    if (relatedCases.length > 0) {
-      return relatedCases.map(createDefaultDispatchItem);
+    const relatedDispatches = relatedCases.filter(
+      c => c.recordCategory !== 'referral' && !c.referralType && !(c.serviceContent || '').startsWith('轉介_')
+    );
+    if (relatedDispatches.length > 0) {
+      return relatedDispatches.map(createDefaultDispatchItem);
     }
     if (activeCase?.dispatches && activeCase.dispatches.length > 0) {
       return activeCase.dispatches.map(createDefaultDispatchItem);
     }
-    return [createDefaultDispatchItem(activeCase || {})];
+    if (activeCase && activeCase.recordCategory !== 'referral' && !activeCase.referralType) {
+      return [createDefaultDispatchItem(activeCase)];
+    }
+    return [createDefaultDispatchItem()];
   })();
 
   const [dispatches, setDispatches] = useState(initialDispatches);
@@ -255,6 +261,7 @@ export default function CaseForm({ activeCase, onClose }) {
       referralReason: base.referralReason || '',
       referralFollowUp: base.referralFollowUp || '',
       referralTarget: base.referralTarget || '',
+      serviceCount: Math.max(1, Number(base.serviceCount) || 1),
       emailSentStatus: base.emailSentStatus || '',
       referralRemarks: base.referralRemarks || '',
       cStationInfo: base.cStationInfo || '',
@@ -449,9 +456,13 @@ export default function CaseForm({ activeCase, onClose }) {
           return;
         }
 
-        // 依附圖一、圖二：大於 3 天（不含 3 天）或點選原因分類，都一定要寫異常發生日和異常內容摘述
+        // 大於 3 天（不含 3 天）原因分類必填且不可為無異常；大於 3 天或點選原因分類，異常發生日和異常內容摘述皆必填
         const isAnomalyOverdue = Number(disp.overdueDays) > 3;
         const hasAnomalyType = !!(disp.anomalyReasonType && disp.anomalyReasonType.trim() !== '');
+        if (isAnomalyOverdue && !hasAnomalyType) {
+          alert(`第 ${i + 1} 筆碼別超過天數為 ${disp.overdueDays} 天（大於 3 天進場），必須選擇「原因分類」（不可為無異常）！`);
+          return;
+        }
         if (isAnomalyOverdue || hasAnomalyType) {
           if (!disp.anomalyDate || !disp.anomalyDate.trim()) {
             alert(`第 ${i + 1} 筆碼別${isAnomalyOverdue ? `超過天數為 ${disp.overdueDays} 天（超過 3 天）` : `已點選原因分類「${disp.anomalyReasonType}」`}，必須填寫「異常發生日」！`);
@@ -501,8 +512,14 @@ export default function CaseForm({ activeCase, onClose }) {
       }
     }
 
+    const isReferralRecord = (c) => c.recordCategory === 'referral' || !!c.referralType || (c.serviceContent || '').startsWith('轉介_');
+
     if (recordCategory === 'referral') {
-      const relatedReferrals = relatedCases.filter(c => c.recordCategory === 'referral' || c.referralType);
+      const relatedReferrals = relatedCases.filter(isReferralRecord);
+      const preservedDispatches = relatedCases
+        .filter(c => !isReferralRecord(c))
+        .map(c => ({ ...c, name, gender, supervisor, area }));
+
       const recordsToSave = referrals.map((refItem, idx) => {
         const existingRecord = relatedReferrals[idx];
         return {
@@ -522,6 +539,7 @@ export default function CaseForm({ activeCase, onClose }) {
           referralReason: refItem.referralReason,
           referralFollowUp: refItem.referralFollowUp,
           referralTarget: refItem.referralTarget,
+          serviceCount: Math.max(1, Number(refItem.serviceCount) || 1),
           emailSentStatus: refItem.emailSentStatus,
           referralRemarks: refItem.referralRemarks,
           cStationInfo: refItem.cStationInfo,
@@ -534,10 +552,15 @@ export default function CaseForm({ activeCase, onClose }) {
           _recordId: existingRecord?._recordId || `${id}_referral_${idx}_${Date.now()}`,
         };
       });
-      saveCaseWithDispatches(id, recordsToSave);
+      saveCaseWithDispatches(id, [...preservedDispatches, ...recordsToSave]);
     } else {
+      const relatedDispatches = relatedCases.filter(c => !isReferralRecord(c));
+      const preservedReferrals = relatedCases
+        .filter(isReferralRecord)
+        .map(c => ({ ...c, name, gender, supervisor, area }));
+
       const recordsToSave = dispatches.map((disp, idx) => {
-        const existingRecord = relatedCases[idx];
+        const existingRecord = relatedDispatches[idx];
         return {
           id,
           name,
@@ -579,7 +602,7 @@ export default function CaseForm({ activeCase, onClose }) {
         };
       });
 
-      saveCaseWithDispatches(id, recordsToSave);
+      saveCaseWithDispatches(id, [...recordsToSave, ...preservedReferrals]);
     }
 
     onClose();
@@ -903,10 +926,10 @@ export default function CaseForm({ activeCase, onClose }) {
                       />
                     </div>
 
-                    {/* 轉介回復日期 */}
+                    {/* 轉介回復日期 / 轉介追蹤日期 (依表2/表3標題動態顯示) */}
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                        轉介回復日期
+                        {refItem.referralType === '轉介醫事C巷弄長照站連結' ? '轉介追蹤日期' : '轉介回復日期'}
                       </label>
                       <input
                         type="date"
@@ -996,6 +1019,21 @@ export default function CaseForm({ activeCase, onClose }) {
                       </div>
                     )}
 
+                    {/* 服務筆數 (代入表2 / 表3 對應資源項目之筆數統計) */}
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        服務筆數
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={refItem.serviceCount ?? 1}
+                        onChange={(e) => handleUpdateReferralItem(rIdx, 'serviceCount', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white font-bold text-purple-900 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                      />
+                    </div>
+
                     {/* 轉介原因摘要 */}
                     <div className="col-span-1 md:col-span-3">
                       <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -1024,8 +1062,8 @@ export default function CaseForm({ activeCase, onClose }) {
                       />
                     </div>
 
-                    {/* 僅在「轉介醫事C巷弄長照站連結」顯示信箱寄送與備註欄位 */}
-                    {refItem.referralType === '轉介醫事C巷弄長照站連結' && (
+                    {/* 信箱寄送狀態 (僅醫事C) 與 備註 (表2 V欄與表3 R欄皆支援) */}
+                    {refItem.referralType === '轉介醫事C巷弄長照站連結' ? (
                       <>
                         <div>
                           <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -1053,6 +1091,19 @@ export default function CaseForm({ activeCase, onClose }) {
                           />
                         </div>
                       </>
+                    ) : (
+                      <div className="col-span-1 md:col-span-3">
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          備註
+                        </label>
+                        <input
+                          type="text"
+                          value={refItem.referralRemarks}
+                          onChange={(e) => handleUpdateReferralItem(rIdx, 'referralRemarks', e.target.value)}
+                          placeholder="文字備註，無則空白..."
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                        />
+                      </div>
                     )}
 
                     {/* 轉介單 / 服務紀錄登記 勾選項 */}
@@ -1597,18 +1648,27 @@ export default function CaseForm({ activeCase, onClose }) {
                       )}
                     </div>
 
-                    {/* 第 3 順位：原因分類 */}
+                    {/* 第 3 順位：原因分類 (大於 3 天進場必填且不可選無異常) */}
                     <div>
                       <label htmlFor={`anomalyReasonType_${idx}`} className="block text-xs font-bold text-slate-650 mb-1.5 flex items-center gap-1">
                         原因分類 (案家 / 個案 / 單位 / 其他)
+                        {Number(disp.overdueDays) > 3 && (
+                          <span className="text-rose-500 font-extrabold">*必填 (不可無異常)</span>
+                        )}
                       </label>
                       <select
                         id={`anomalyReasonType_${idx}`}
                         value={disp.anomalyReasonType}
                         onChange={(e) => handleUpdateDispatchItem(idx, 'anomalyReasonType', e.target.value)}
-                        className="w-full rounded-lg border border-slate-250 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-sky-500"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-1 ${
+                          Number(disp.overdueDays) > 3 && !disp.anomalyReasonType
+                            ? 'border-rose-500 bg-rose-50/40 text-rose-700 focus:ring-rose-500 font-bold'
+                            : 'border-slate-250 bg-white focus:ring-sky-500'
+                        }`}
                       >
-                        <option value="">-- 無異常 --</option>
+                        <option value="" disabled={Number(disp.overdueDays) > 3}>
+                          {Number(disp.overdueDays) > 3 ? '-- 請選擇原因分類 (不可無異常) --' : '-- 無異常 --'}
+                        </option>
                         <option value="案家">案家</option>
                         <option value="個案">個案</option>
                         <option value="單位">單位</option>

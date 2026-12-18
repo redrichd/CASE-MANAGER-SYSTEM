@@ -42,7 +42,7 @@ function AppContent() {
               </svg>
             </div>
             <h2 className="text-2xl font-extrabold text-[#1e3a8a] tracking-wide mb-1">
-              悠康照顧計劃管理系統
+              悠康A單位個案管理系統
             </h2>
             <p className="text-sm text-slate-500 font-medium mb-6">
               請登入以存取系統與個案資料
@@ -147,7 +147,7 @@ function AppContent() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-[#1e3a8a] tracking-wide m-0">
-              悠康照顧計劃管理系統
+              悠康A單位個案管理系統
             </h1>
           </div>
         </div>
@@ -281,7 +281,7 @@ function AppContent() {
       {/* 底部宣告 */}
       <footer className="max-w-7xl mx-auto py-6 mt-8 text-center text-xs text-slate-400">
         <div className="flex items-center justify-center gap-1">
-          <span>長照個案派案管理系統 © 2026</span>
+          <span>悠康A單位個案管理系統 © 2026</span>
           <span>|</span>
           <span>悠康守護，跨齡照顧</span>
           <Heart className="w-3 h-3 text-red-500 fill-red-500 inline" />
