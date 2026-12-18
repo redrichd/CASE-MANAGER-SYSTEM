@@ -24,10 +24,11 @@ function setMonthHeader(sheet, monthStr, candidates) {
       if (range.isPartOfMerge()) {
         const mergedRanges = range.getMergedRanges();
         for (let j = 0; j < mergedRanges.length; j++) {
-          mergedRanges[j].setValue(formattedText);
+          mergedRanges[j].setValue(formattedText).setHorizontalAlignment("right");
         }
+      } else {
+        range.setValue(formattedText).setHorizontalAlignment("right");
       }
-      range.setValue(formattedText);
     } catch (err) {}
   }
 }
@@ -136,6 +137,10 @@ function doPost(e) {
       sheet4.getRange("A3").setValue(`(${cleanMonth})`);
       sheet4.getRange("C3").setValue(aUnitFullName);
       clearDataRows(sheet4, 7, 9);
+
+      // 清除 C 欄第 7 列以下的舊資料驗證下拉選單，避免寫入 BA/CA/CC 等碼別時被 Google Sheet 範本規則拒寫或標紅錯
+      const clearValRows = Math.max(100, sheet4.getLastRow() - 6);
+      sheet4.getRange(7, 3, clearValRows, 1).clearDataValidations();
 
       if (sheet4Data.length > 0) {
         sheet4.getRange(7, 1, sheet4Data.length, 9).setValues(sheet4Data);

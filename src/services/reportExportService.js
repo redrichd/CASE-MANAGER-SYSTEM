@@ -114,13 +114,19 @@ export function filterCasesByMonth(cases = [], year, month) {
  * 建立 Sheet 1: 派案情形回復表 (21 欄: A ~ U)
  * - 悠康排第 1 列（黃底紅字），僅「服務提供」計入次數（與內轉定義一致）
  * - 外單位所有成功接案結果皆計入（未接案不計）
- * - C 欄 = D + E（當月不重複派案案號總數）、D 欄 = 當月非自行發掘、E 欄 = 當月自行發掘
+ * - C 欄 = 全系統所有在案量（不含結案，依不重複案號計）、D 欄 = 當月非自行發掘、E 欄 = 當月自行發掘
  */
-export function buildSheet1Matrix(cases = [], aUnitName = DEFAULT_A_UNIT_NAME) {
+export function buildSheet1Matrix(cases = [], aUnitName = DEFAULT_A_UNIT_NAME, allCases = null) {
   const dispatchCases = cases.filter((c) => !isReferralCase(c));
   if (dispatchCases.length === 0) return [];
 
-  // 當月不重複案號統計：E = 自行發掘、D = 照管當月派案（非自行發掘）、C = D + E
+  // C 欄：全系統所有在案量（不含結案，與「個案」頁面總個案數一致）
+  const activePool = Array.isArray(allCases) ? allCases : cases;
+  const totalActiveCases = new Set(
+    activePool.filter((c) => c && !c.isClosed && c.id).map((c) => c.id)
+  ).size;
+
+  // D / E 欄：當月不重複案號統計（E = 自行發掘、D = 照管當月派案非自行發掘）
   const selfIds = new Set();
   const cmsIds = new Set();
   dispatchCases.forEach((c) => {
@@ -137,7 +143,7 @@ export function buildSheet1Matrix(cases = [], aUnitName = DEFAULT_A_UNIT_NAME) {
   });
   const selfDispatches = selfIds.size;
   const cmsDispatches = cmsIds.size;
-  const totalCases = cmsDispatches + selfDispatches;
+  const totalCases = totalActiveCases;
 
   const bUnitMap = {};
 
@@ -200,9 +206,9 @@ export function buildSheet1Matrix(cases = [], aUnitName = DEFAULT_A_UNIT_NAME) {
   const fmt = (val) => (val > 0 ? val : '');
 
   return bUnits.map((b, index) => [
-    aUnitName,                              // A: A單位名稱
-    index + 1,                              // B: 序號
-    index === 0 ? totalCases : '',          // C: 單位總在案量 (當月不重複總數 D+E)
+    index === 0 ? aUnitName : '',           // A: A單位名稱 (僅第 1 列顯示，第 9 列起不重複代入)
+    index + 1,                              // B: 序號 (依出現 B 單位名稱依序排列 1, 2, 3...)
+    index === 0 ? totalCases : '',          // C: 單位總在案量 (全系統在案總數，不含結案)
     index === 0 ? cmsDispatches : '',       // D: 照管當月派案量 (含新/復評案)
     index === 0 ? selfDispatches : '',      // E: 當月自行發掘之個案數
     b.name,                                 // F: B單位名稱
@@ -445,7 +451,7 @@ export function buildMonthlyReportPreview({ cases = [], year, month, aUnitName =
   return {
     rocMonthStr,
     totalMatchedRecords: filteredCases.length,
-    sheet1Count: buildSheet1Matrix(filteredCases, aUnitName).length,
+    sheet1Count: buildSheet1Matrix(filteredCases, aUnitName, cases).length,
     sheet2Count: buildSheet2Matrix(filteredCases, aUnitName).length,
     sheet3Count: buildSheet3Matrix(filteredCases, aUnitName).length,
     sheet4Count: buildSheet4Matrix(filteredCases).length,
@@ -472,7 +478,7 @@ export async function exportMonthlyReport({
     fileName: reportFileName,
     aUnitFullName: aUnitName,
     exportType, // 'both' | 'sheet' | 'excel'
-    sheet1Data: buildSheet1Matrix(filteredCases, aUnitName),
+    sheet1Data: buildSheet1Matrix(filteredCases, aUnitName, cases),
     sheet2Data: buildSheet2Matrix(filteredCases, aUnitName),
     sheet3Data: buildSheet3Matrix(filteredCases, aUnitName),
     sheet4Data: buildSheet4Matrix(filteredCases),

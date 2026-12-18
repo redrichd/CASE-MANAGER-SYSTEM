@@ -39,17 +39,29 @@ describe('reportExportService', () => {
       { id: 'C003', recordCategory: 'dispatch', dispatchType: '複評', serviceContent: 'CA', bUnitName: '中山長照', dispatchResult: '無人力' },
     ];
 
-    const matrix = buildSheet1Matrix(mockCases, '悠康機構');
+    const allSystemCases = [
+      ...mockCases,
+      // 其他月份但在案中（應計入 C 欄總在案量）
+      { id: 'OLD_ACTIVE', isClosed: false, serviceContent: 'BA' },
+      // 已結案個案（不計入 C 欄總在案量）
+      { id: 'CLOSED_1', isClosed: true, serviceContent: 'BA' },
+    ];
+
+    const matrix = buildSheet1Matrix(mockCases, '悠康機構', allSystemCases);
     expect(matrix.length).toBe(2);
-    // 第 1 列必定是悠康
+    // 第 1 列必定是悠康，且 A 單位名稱僅出現在第 1 列
+    expect(matrix[0][0]).toBe('悠康機構');
+    expect(matrix[0][1]).toBe(1);
     expect(matrix[0][5]).toContain('悠康');
-    expect(matrix[0][2]).toBe(3); // C: 當月不重複總派案人數 (C001, C002, C003)
-    expect(matrix[0][3]).toBe(2); // D: 非自行發掘 (C001, C003)
-    expect(matrix[0][4]).toBe(1); // E: 自行發掘 (C002)
+    expect(matrix[0][2]).toBe(4); // C: 全系統未結案在案總人數 (C001, C002, C003, OLD_ACTIVE；排除 CLOSED_1)
+    expect(matrix[0][3]).toBe(2); // D: 當月非自行發掘 (C001, C003)
+    expect(matrix[0][4]).toBe(1); // E: 當月自行發掘 (C002)
     expect(matrix[0][6]).toBe(1); // G: BA = 1
     expect(matrix[0][14]).toBe(''); // O: GA09 不計
 
-    // 第 2 列是大同居服
+    // 第 2 列是大同居服：A 欄留空、B 欄序號依序遞增為 2
+    expect(matrix[1][0]).toBe('');
+    expect(matrix[1][1]).toBe(2);
     expect(matrix[1][5]).toBe('大同居服');
     expect(matrix[1][13]).toBe(1); // N: DA (交通接送) = 1
   });
