@@ -56,6 +56,7 @@ function doPost(e) {
 
     const {
       targetMonthStr, // 例: "115年12月"
+      fileName = "",
       aUnitFullName = "悠康事業有限公司附設新北市私立悠康居家長照機構",
       sheet1Data = [],
       sheet2Data = [],
@@ -68,7 +69,8 @@ function doPost(e) {
     // 1. 複製雲端硬碟中的 5-Tab 範本檔（單次複製，同時支援 Google Sheet 與 Excel 下載）
     const templateFile = DriveApp.getFileById(TEMPLATE_FILE_ID);
     const cleanMonth = String(targetMonthStr || "").replace(/[()]/g, "");
-    const newFileName = `新北市A區月報表_${cleanMonth}`;
+    const newFileName =
+      fileName || `悠康居家社區整合型服務中心A單位派案B單位-每月情形回復表_${cleanMonth}`;
     const newFile = templateFile.makeCopy(newFileName);
     const newSpreadsheet = SpreadsheetApp.openById(newFile.getId());
 

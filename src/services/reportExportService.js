@@ -464,10 +464,12 @@ export async function exportMonthlyReport({
   exportType = 'both',
 }) {
   const rocMonthStr = formatRocMonth(year, month);
+  const reportFileName = `悠康居家社區整合型服務中心A單位派案B單位-每月情形回復表_${rocMonthStr}`;
   const filteredCases = filterCasesByMonth(cases, year, month);
 
   const payload = {
     targetMonthStr: rocMonthStr,
+    fileName: reportFileName,
     aUnitFullName: aUnitName,
     exportType, // 'both' | 'sheet' | 'excel'
     sheet1Data: buildSheet1Matrix(filteredCases, aUnitName),
@@ -490,7 +492,7 @@ export async function exportMonthlyReport({
     return {
       success: true,
       isSimulated: true,
-      fileName: `新北市A區月報表_${rocMonthStr}`,
+      fileName: reportFileName,
     };
   }
 
@@ -511,6 +513,6 @@ export async function exportMonthlyReport({
 
   return {
     success: true,
-    fileName: `新北市A區月報表_${rocMonthStr}`,
+    fileName: reportFileName,
   };
 }
