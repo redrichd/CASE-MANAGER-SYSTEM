@@ -1,8 +1,10 @@
 import { useState, useMemo } from 'react';
 import { 
   Building2, Plus, Star, MapPin, Tag, Search, Edit3, Ban, 
-  CheckCircle, FileText, X, AlertTriangle, MessageSquare, Check, Calendar 
+  CheckCircle, FileText, X, AlertTriangle, MessageSquare, Check, Calendar, Download, Loader2
 } from 'lucide-react';
+import { exportReferralUnitsToExcel } from '../utils/unitExcelExporter';
+import { normalizeUnitName, cleanUnitDisplayName } from '../utils/unitNameNormalizer';
 import { useUnits } from '../contexts/UnitContext';
 import { useCases } from '../contexts/CaseContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,11 +42,15 @@ export default function ReferralUnits() {
   const [newRating, setNewRating] = useState(0);
   const [newAuthor, setNewAuthor] = useState('');
   const [newComment, setNewComment] = useState('');
+  const [isSavingUnit, setIsSavingUnit] = useState(false);
+  const [addErrorMsg, setAddErrorMsg] = useState('');
+  const [toastNotice, setToastNotice] = useState(null);
 
-  // 檢查新增名稱重複
-  const trimmedNewName = newName.trim();
-  const isDuplicateNewName = trimmedNewName !== '' && referralUnits.some(
-    (u) => u.name.trim().toLowerCase() === trimmedNewName.toLowerCase()
+  // 檢查新增名稱重複 (忽略所有空白、隱藏字元與台/臺差異)
+  const trimmedNewName = cleanUnitDisplayName(newName);
+  const normalizedNewName = normalizeUnitName(trimmedNewName);
+  const isDuplicateNewName = normalizedNewName !== '' && referralUnits.some(
+    (u) => normalizeUnitName(u.name) === normalizedNewName
   );
 
   // 計算每個轉介單位的累計轉介次數與最近轉介時間
@@ -144,10 +150,17 @@ export default function ReferralUnits() {
     });
   }, [referralUnits, searchTerm, selectedAreaFilters, areaFilterMode, selectedServiceFilters]);
 
-  // 新增轉介單位送出
-  const handleAddSubmit = (e) => {
+  // 新增轉介單位送出 (等待資料庫寫入確認並給予成功/失敗回饋)
+  const handleAddSubmit = async (e) => {
     e.preventDefault();
-    if (!trimmedNewName || isDuplicateNewName) return;
+    if (!trimmedNewName || isSavingUnit) return;
+    if (isDuplicateNewName) {
+      setAddErrorMsg(`系統中已存在相同名稱的轉介單位「${trimmedNewName}」，請勿重複新增！`);
+      return;
+    }
+
+    setIsSavingUnit(true);
+    setAddErrorMsg('');
 
     const initialComments = [];
     if (newAuthor.trim() && newComment.trim()) {
@@ -158,7 +171,7 @@ export default function ReferralUnits() {
       });
     }
 
-    addReferralUnit({
+    const result = await addReferralUnit({
       name: trimmedNewName,
       services: newServices,
       serviceAreas: newServiceAreas,
@@ -167,6 +180,19 @@ export default function ReferralUnits() {
       rating: newRating,
       comments: initialComments,
     });
+
+    setIsSavingUnit(false);
+
+    if (!result || !result.success) {
+      setAddErrorMsg(result?.error || '儲存轉介單位失敗，請檢查網路後重試！');
+      return;
+    }
+
+    const created = result.unit;
+    const hasActiveFilters =
+      Boolean(searchTerm.trim()) ||
+      !selectedAreaFilters.includes('ALL') ||
+      !selectedServiceFilters.includes('ALL');
 
     // 重設表單
     setNewName('');
@@ -177,7 +203,27 @@ export default function ReferralUnits() {
     setNewRating(0);
     setNewAuthor('');
     setNewComment('');
+    setAddErrorMsg('');
     setIsAddOpen(false);
+
+    setToastNotice({
+      type: 'success',
+      title: '轉介單位儲存成功！',
+      message: `已成功建立「${created.name}」（ID: ${created.id}）並寫入系統。${
+        hasActiveFilters ? '（目前畫面有套用篩選或搜尋，可點擊「立即定位查看」）' : ''
+      }`,
+      locateUnitName: created.name,
+    });
+  };
+
+  const handleExportReferralExcel = () => {
+    const { fileName, count } = exportReferralUnitsToExcel(referralUnits, referralUnitStats);
+    setToastNotice({
+      type: 'success',
+      title: '轉介單位總表匯出成功！',
+      message: `已下載 ${fileName}（共 ${count} 家單位）。`,
+      locateUnitName: null,
+    });
   };
 
   // 頂部統計指標
@@ -226,6 +272,45 @@ export default function ReferralUnits() {
         </div>
       </div>
 
+      {/* 儲存 / 匯出成功通知橫幅 */}
+      {toastNotice && (
+        <div
+          role="status"
+          className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl border shadow-sm bg-emerald-50 border-emerald-200 text-emerald-900"
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold mr-1.5">{toastNotice.title}</span>
+              <span>{toastNotice.message}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            {toastNotice.locateUnitName && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAreaFilters(['ALL']);
+                  setSelectedServiceFilters(['ALL']);
+                  setSearchTerm(toastNotice.locateUnitName);
+                }}
+                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap"
+              >
+                立即定位查看
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setToastNotice(null)}
+              className="p-1 text-emerald-700 hover:bg-emerald-100 rounded-lg transition cursor-pointer"
+              title="關閉通知"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 控制工具列：搜尋、區域篩選與新增按鈕 */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-4">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
@@ -241,10 +326,21 @@ export default function ReferralUnits() {
             />
           </div>
 
-          <div className="flex items-center gap-3 w-full md:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
             <button
-              onClick={() => setIsAddOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition active:scale-98 cursor-pointer"
+              type="button"
+              onClick={handleExportReferralExcel}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition active:scale-98 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              匯出轉介單位總表 (.xlsx)
+            </button>
+            <button
+              onClick={() => {
+                setAddErrorMsg('');
+                setIsAddOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition active:scale-98 cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               新增轉介單位
@@ -374,14 +470,14 @@ export default function ReferralUnits() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#f8fafc] border-b border-slate-200 text-xs font-bold text-slate-650 uppercase">
-                <th className="px-6 py-4 text-center w-16">順位</th>
-                <th className="px-6 py-4">轉介單位名稱</th>
-                <th className="px-6 py-4">服務項目 (分類標籤)</th>
-                <th className="px-6 py-4 text-center">服務區域</th>
-                <th className="px-6 py-4 text-center">累計轉介次數</th>
-                <th className="px-6 py-4">最近轉介日期</th>
-                <th className="px-6 py-4 text-center">意向書簽署</th>
-                <th className="px-6 py-4 text-right">合作狀態 / 操作</th>
+                <th className="px-4 py-4 text-center w-14 whitespace-nowrap">順位</th>
+                <th className="px-4 py-4 min-w-[220px] whitespace-nowrap">轉介單位名稱</th>
+                <th className="px-4 py-4 min-w-[180px] whitespace-nowrap">服務項目 (分類標籤)</th>
+                <th className="px-4 py-4 text-center whitespace-nowrap">服務區域</th>
+                <th className="px-4 py-4 text-center whitespace-nowrap">累計轉介次數</th>
+                <th className="px-4 py-4 whitespace-nowrap">最近轉介日期</th>
+                <th className="px-4 py-4 text-center whitespace-nowrap">意向書簽署</th>
+                <th className="px-4 py-4 text-right whitespace-nowrap">合作狀態 / 操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -408,9 +504,10 @@ export default function ReferralUnits() {
                         {u.isStopped ? '-' : index + 1}
                       </td>
 
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-800">{u.name}</span>
+                      <td className="px-4 py-4 min-w-[220px] max-w-[300px]">
+                        <div className="font-bold text-slate-800 leading-snug break-words">{u.name}</div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-xs text-slate-400 font-mono">ID: {u.id}</span>
                           {u.rating > 0 && (
                             <div className="flex gap-0.5" title={`${u.rating}星級優秀單位`}>
                               {Array.from({ length: u.rating }).map((_, i) => (
@@ -418,9 +515,6 @@ export default function ReferralUnits() {
                               ))}
                             </div>
                           )}
-                        </div>
-                        <div className="text-xs text-slate-400 font-mono mt-0.5">
-                          ID: {u.id}
                         </div>
                       </td>
 
@@ -738,24 +832,36 @@ export default function ReferralUnits() {
                 />
               </div>
 
+              {addErrorMsg && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+                  <span>{addErrorMsg}</span>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-slate-250 text-slate-650 hover:bg-slate-50 rounded-xl transition text-xs font-bold cursor-pointer"
+                  disabled={isSavingUnit}
+                  onClick={() => {
+                    setAddErrorMsg('');
+                    setIsAddOpen(false);
+                  }}
+                  className="px-4 py-2 border border-slate-250 text-slate-650 hover:bg-slate-50 rounded-xl transition text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  disabled={isDuplicateNewName}
-                  className={`px-5 py-2 rounded-xl text-xs font-bold shadow-md transition ${
-                    isDuplicateNewName
+                  disabled={isDuplicateNewName || isSavingUnit}
+                  className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold shadow-md transition ${
+                    isDuplicateNewName || isSavingUnit
                       ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
                       : 'bg-purple-600 hover:bg-purple-700 text-white cursor-pointer'
                   }`}
                 >
-                  確認建立
+                  {isSavingUnit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {isSavingUnit ? '儲存中...' : '確認建立'}
                 </button>
               </div>
             </form>

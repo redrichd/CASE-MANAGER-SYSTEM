@@ -7,6 +7,7 @@ import {
   REFERRAL_SERVICE_ITEMS_MEDICAL, 
   REFERRAL_SERVICE_ITEMS_C_STATION 
 } from '../constants/dispatchConstants';
+import { normalizeUnitName, cleanUnitDisplayName } from '../utils/unitNameNormalizer';
 
 export default function ReferralUnitEditModal({ unit, isOpen, onClose }) {
   const { referralUnits, updateReferralUnit, addReferralUnitComment } = useUnits();
@@ -21,10 +22,11 @@ export default function ReferralUnitEditModal({ unit, isOpen, onClose }) {
   const [author, setAuthor] = useState('');
   const [comment, setComment] = useState('');
 
-  // 檢查是否與其他轉介單位名稱重複
-  const trimmedName = name.trim();
-  const isDuplicateName = trimmedName !== '' && referralUnits?.some(
-    (u) => u.id !== unit?.id && u.name.trim().toLowerCase() === trimmedName.toLowerCase()
+  // 檢查是否與其他轉介單位名稱重複 (忽略空白、隱藏字元與台/臺差異)
+  const trimmedName = cleanUnitDisplayName(name);
+  const normalizedName = normalizeUnitName(trimmedName);
+  const isDuplicateName = normalizedName !== '' && referralUnits?.some(
+    (u) => u.id !== unit?.id && normalizeUnitName(u.name) === normalizedName
   );
 
   const handleServiceToggle = (code) => {
@@ -39,13 +41,13 @@ export default function ReferralUnitEditModal({ unit, isOpen, onClose }) {
     );
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!trimmedName) return;
     if (isDuplicateName) {
       alert(`系統中已存在其他名稱為「${trimmedName}」的轉介單位，名稱不可重複！`);
       return;
     }
-    updateReferralUnit(unit.id, { 
+    const result = await updateReferralUnit(unit.id, { 
       name: trimmedName, 
       services, 
       serviceAreas, 
@@ -53,6 +55,10 @@ export default function ReferralUnitEditModal({ unit, isOpen, onClose }) {
       isStopped, 
       rating 
     });
+    if (result && result.success === false) {
+      alert(result.error || '更新轉介單位失敗，請重試！');
+      return;
+    }
     onClose();
   };
 

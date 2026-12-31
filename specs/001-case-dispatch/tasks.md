@@ -1,4 +1,4 @@
-# 任務列表：長照個案派案管理系統
+# 任務列表：悠康A單位個案管理系統
 
 **輸入**: 來自 `/specs/001-case-dispatch/` 的設計文件
 
@@ -155,6 +155,32 @@
 - [x] T027 於 docs/ 中更新系統使用說明文檔
 - [x] T028 程式碼清理與 ESLint 靜態檢查修正
 - [x] T029 執行 quickstart.md 驗證前端應用啟動與測試是否正常
+
+---
+
+## Phase 11: 五大月報表精準對齊、個案表單強化與系統更名 (2026-11 ~ 2026-12)
+
+**目標**: 系統正式更名為「悠康A單位個案管理系統」，完善個案表單異常追蹤防呆與多筆轉介，並讓 5 張新北市 A 單位月報表 100% 精準對應雲端範本與雙格式產製。
+
+- [x] T038 [US1/US5] 更新 `src/utils/deadlineCalculator.js`：工作天改以 0.5 天為單位、異常門檻下修為 > 3 天，新增 `calculateAnomalyDate`（照會後第 4 天）
+- [x] T039 [US5] 強化 `src/components/CaseForm.jsx`：表頭顯示個案姓名、多碼別與多筆轉介皆改為往上新增、標題旁動態碼別／轉介資源標籤、「新案_出備」照會日例外免報錯、大於 3 天強制檢核原因分類必填（不可選無異常）、轉介補齊「服務筆數」「備註」「轉介追蹤日期」，以及同案號一般派案與轉介並存不互相覆蓋
+- [x] T040 [US5] 重寫 `src/services/reportExportService.js`：月份歸屬優先照會日／轉介日；表 1 悠康置頂（僅服務提供計入）、C 欄改統計全系統在案總數（不含結案）、A 單位名稱僅首列顯示且序號依 B 單位遞增；表 2 完整 26 欄、表 3 完整 18 欄、表 4 僅收 B/C 碼依工作天分組、表 5 收錄全碼別異常且品質類 M 欄留空
+- [x] T041 [US5] 更新 `src/components/ReportExportModal.jsx` 與 `docs/reportExportGAS.gs`：新增當月 5 表即時預覽筆數、檔名改為 `悠康居家社區整合型服務中心A單位派案B單位-每月情形回復表_<民國年月>`、單次複製範本同時提供 Google Sheet 連結與 Excel 下載、清除表 4 C 欄舊資料驗證並修正表 5 從 Row 7 起寫入保護 Row 6 總計列
+- [x] T042 [US4] 全站更名為「悠康A單位個案管理系統」（`index.html`, `src/App.jsx`），修正 `firebase.json` `/index.html` `no-cache` 標頭，並於 `.github/workflows/*.yml` 補接 `VITE_GAS_REPORT_EXPORT_URL`
+- [x] T043 [US5] 更新 `tests/unit/reportExportService.test.js`、`tests/unit/deadlineCalculator.test.js` 與 `tests/integration/caseForm.test.jsx` 驗證上述全部邏輯
+
+---
+
+## Phase 12: 合作單位治理、轉介單位管理、Excel 總表匯出與雲端同名防呆 (2026-11 ~ 2026-12)
+
+**目標**: 獨立建立「轉介單位」模組，全面補齊單位意向書簽署、統計儀表板、防直書排版、Excel 總表匯出，並徹底解決多人協同新增時同名重複與 ID 碰撞覆蓋問題。
+
+- [x] T044 [US7] 新增轉介單位完整模組：`src/pages/ReferralUnits.jsx`、`src/components/ReferralUnitEditModal.jsx`，於 `src/App.jsx` 新增「轉介單位」頁籤，並於 `src/constants/dispatchConstants.js` 定義轉介分類常數
+- [x] T045 [US7] 於 `src/pages/Units.jsx` 與 `src/components/UnitEditModal.jsx` 補上「意向書簽署」勾選欄位與頂部 4 格統計儀表板（含 BA 內轉率）
+- [x] T046 [US7] 修正 `src/pages/Units.jsx` 與 `src/pages/ReferralUnits.jsx` 表格擠壓問題：單位名稱設 `min-w-[240px]` 橫向自然換行、星級移至名稱正下方與 ID 同列、表頭與操作按鈕全面 `whitespace-nowrap`
+- [x] T047 [US7] 安裝 `xlsx` 並實作 `src/utils/unitExcelExporter.js`，於派案單位與轉介單位頁面新增一鍵匯出 `.xlsx` 單位總表按鈕（含自動欄寬與 Excel 篩選）
+- [x] T048 [US7] 實作 `src/utils/unitNameNormalizer.js`（去空白／隱藏字元、統一臺→台與全半形括號），並於 `src/contexts/UnitContext.jsx` 實作寫入前 Firestore 雲端即時同名鎖、雲端最大 ID + 1 防撞與 `referralUnits` 啟動同步載入
+- [x] T049 [US7] 於 `src/pages/Units.jsx` 與 `src/pages/ReferralUnits.jsx` 實作新增單位儲存中狀態、雲端寫入確認、綠色成功通知橫幅與「立即定位查看」功能，驗證全部 11 測試檔 / 51 項測試 100% 通過
 
 ---
 

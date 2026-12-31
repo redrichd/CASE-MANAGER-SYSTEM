@@ -2,6 +2,7 @@
 import { createContext, useState, useContext, useEffect } from 'react';
 import { db, isFirebaseConfigured } from '../services/firebase';
 import { collection, getDocs, doc, setDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { normalizeUnitName, cleanUnitDisplayName } from '../utils/unitNameNormalizer';
 
 const UnitContext = createContext();
 
@@ -157,7 +158,34 @@ export function UnitProvider({ children }) {
       }
     };
 
+    const fetchReferralUnits = async () => {
+      try {
+        const querySnapshot = await getDocs(collection(db, 'referralUnits'));
+        const isInitialized = localStorage.getItem('referral_units_db_initialized') === 'true';
+
+        if (querySnapshot.empty && !isInitialized) {
+          const batch = writeBatch(db);
+          for (const u of initialReferralUnits) {
+            batch.set(doc(db, 'referralUnits', u.id), u);
+          }
+          await batch.commit();
+          localStorage.setItem('referral_units_db_initialized', 'true');
+          setReferralUnits(initialReferralUnits);
+          localStorage.setItem('local_referral_units', JSON.stringify(initialReferralUnits));
+        } else if (!querySnapshot.empty) {
+          const fetched = querySnapshot.docs.map((d) => d.data());
+          fetched.sort((a, b) => (a.id || '').localeCompare(b.id || ''));
+          setReferralUnits(fetched);
+          localStorage.setItem('local_referral_units', JSON.stringify(fetched));
+          localStorage.setItem('referral_units_db_initialized', 'true');
+        }
+      } catch (error) {
+        console.error('Error fetching referralUnits in Firestore:', error);
+      }
+    };
+
     fetchUnits();
+    fetchReferralUnits();
   }, []);
 
   const toggleStopUnit = async (id, currentStopCount = 0) => {
@@ -207,77 +235,143 @@ export function UnitProvider({ children }) {
   };
 
   const updateUnit = async (id, updatedFields) => {
-    const updated = units.map((u) => {
-      if (u.id === id) {
-        const nextFields = { ...updatedFields };
-        if (u.overrideStats && typeof updatedFields.stopCount === 'number') {
-          nextFields.overrideStats = {
-            ...u.overrideStats,
-            stopCount: updatedFields.stopCount
-          };
-        }
-        return { ...u, ...nextFields };
-      }
-      return u;
-    });
+    const nextDbFields = { ...updatedFields };
 
-    // Firestore payload 同步更新
-    const targetUnit = units.find(u => u.id === id);
-    const dbFields = { ...updatedFields };
-    if (targetUnit && targetUnit.overrideStats && typeof updatedFields.stopCount === 'number') {
-      dbFields.overrideStats = {
+    // 若有修改單位名稱，執行嚴格正規化防呆（含雲端即時比對）
+    if (typeof updatedFields.name === 'string') {
+      const cleaned = cleanUnitDisplayName(updatedFields.name);
+      const norm = normalizeUnitName(cleaned);
+      if (!norm) {
+        return { success: false, error: '單位名稱不可為空' };
+      }
+
+      const localDup = units.find((u) => u.id !== id && normalizeUnitName(u.name) === norm);
+      if (localDup) {
+        return { success: false, error: `系統中已存在相同名稱的單位「${localDup.name}」（ID: ${localDup.id}）` };
+      }
+
+      if (isFirebaseConfigured()) {
+        try {
+          const snap = await getDocs(collection(db, 'units'));
+          const latest = snap.docs.map((d) => d.data());
+          const cloudDup = latest.find((u) => u.id !== id && normalizeUnitName(u.name) === norm);
+          if (cloudDup) {
+            latest.sort((a, b) => (a.id || '').localeCompare(b.id || ''));
+            setUnits(latest);
+            localStorage.setItem('local_units', JSON.stringify(latest));
+            return { success: false, error: `雲端已存在相同名稱的單位「${cloudDup.name}」（ID: ${cloudDup.id}）` };
+          }
+        } catch (error) {
+          console.error('Error verifying unit name in Firestore:', error);
+          return { success: false, error: `連線資料庫檢查失敗：${error.message}` };
+        }
+      }
+      nextDbFields.name = cleaned;
+    }
+
+    const targetUnit = units.find((u) => u.id === id);
+    if (targetUnit && targetUnit.overrideStats && typeof nextDbFields.stopCount === 'number') {
+      nextDbFields.overrideStats = {
         ...targetUnit.overrideStats,
-        stopCount: updatedFields.stopCount
+        stopCount: nextDbFields.stopCount,
       };
     }
 
-    setUnits(updated);
-    localStorage.setItem('local_units', JSON.stringify(updated));
-
     if (isFirebaseConfigured()) {
       try {
-        await updateDoc(doc(db, 'units', id), dbFields);
+        await updateDoc(doc(db, 'units', id), nextDbFields);
       } catch (error) {
         console.error('Error updating unit in Firestore:', error);
+        return { success: false, error: `更新雲端資料庫失敗：${error.message}` };
       }
     }
+
+    setUnits((prev) => {
+      const updated = prev.map((u) => (u.id === id ? { ...u, ...nextDbFields } : u));
+      localStorage.setItem('local_units', JSON.stringify(updated));
+      return updated;
+    });
+
+    return { success: true };
   };
 
   const addUnit = async (newUnit) => {
-    const trimmedName = newUnit.name?.trim();
-    if (!trimmedName) return;
-
-    if (units.some(u => u.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
-      console.warn(`Unit with name "${trimmedName}" already exists.`);
-      return;
+    const trimmedName = cleanUnitDisplayName(newUnit.name);
+    const normTarget = normalizeUnitName(trimmedName);
+    if (!normTarget) {
+      return { success: false, error: '請輸入有效的單位名稱' };
     }
 
-    const ids = units.map(u => {
-      const match = u.id.match(/\d+/);
+    const localDup = units.find((u) => normalizeUnitName(u.name) === normTarget);
+    if (localDup) {
+      return {
+        success: false,
+        error: `系統中已存在相同名稱的單位「${localDup.name}」（ID: ${localDup.id}）`,
+      };
+    }
+
+    let sourceUnits = units;
+
+    // 寫入前拉取雲端最新清單：同時杜絕「多人同時輸入同名單位」與「ID 碰撞互相覆蓋」
+    if (isFirebaseConfigured()) {
+      try {
+        const snap = await getDocs(collection(db, 'units'));
+        const cloudUnits = snap.docs.map((d) => d.data());
+        const cloudDup = cloudUnits.find((u) => normalizeUnitName(u.name) === normTarget);
+        if (cloudDup) {
+          cloudUnits.sort((a, b) => (a.id || '').localeCompare(b.id || ''));
+          setUnits(cloudUnits);
+          localStorage.setItem('local_units', JSON.stringify(cloudUnits));
+          return {
+            success: false,
+            error: `雲端已存在相同名稱的單位「${cloudDup.name}」（ID: ${cloudDup.id}），已為您同步最新清單！`,
+          };
+        }
+        sourceUnits = cloudUnits.length > 0 ? cloudUnits : units;
+      } catch (error) {
+        console.error('Error checking units in Firestore:', error);
+        return { success: false, error: `連線資料庫檢查失敗：${error.message}` };
+      }
+    }
+
+    const ids = sourceUnits.map((u) => {
+      const match = String(u.id || '').match(/\d+/);
       return match ? parseInt(match[0], 10) : 0;
     });
-    const maxId = ids.length > 0 ? Math.max(...ids) : 0;
-    const newId = `U${String(maxId + 1).padStart(3, '0')}`;
+    const nextNum = (ids.length > 0 ? Math.max(...ids) : 0) + 1;
+    const newId = `U${String(nextNum).padStart(3, '0')}`;
+
     const formattedUnit = {
       ...newUnit,
+      name: trimmedName,
       id: newId,
+      services: newUnit.services || [],
       serviceAreas: newUnit.serviceAreas || ['新莊區', '三重區', '永和區'],
-      isStopped: newUnit.isStopped || false,
+      isStopped: Boolean(newUnit.isStopped),
+      hasLetterOfIntent: Boolean(newUnit.hasLetterOfIntent),
       comments: newUnit.comments || [],
       rating: newUnit.rating || 0,
     };
-
-    const updated = [...units, formattedUnit];
-    setUnits(updated);
-    localStorage.setItem('local_units', JSON.stringify(updated));
 
     if (isFirebaseConfigured()) {
       try {
         await setDoc(doc(db, 'units', newId), formattedUnit);
       } catch (error) {
         console.error('Error adding unit to Firestore:', error);
+        return { success: false, error: `寫入雲端資料庫失敗：${error.message}` };
       }
     }
+
+    setUnits((prev) => {
+      const base = isFirebaseConfigured() ? sourceUnits : prev;
+      const updated = [...base.filter((u) => u.id !== newId), formattedUnit].sort((a, b) =>
+        (a.id || '').localeCompare(b.id || '')
+      );
+      localStorage.setItem('local_units', JSON.stringify(updated));
+      return updated;
+    });
+
+    return { success: true, unit: formattedUnit };
   };
 
   const addComment = async (unitId, comment) => {
@@ -340,62 +434,112 @@ export function UnitProvider({ children }) {
 
   // 轉介合作單位 (Referral Units) 增刪查改
   const addReferralUnit = async (newUnit) => {
-    const trimmedName = newUnit.name?.trim();
-    if (!trimmedName) return;
-
-    if (referralUnits.some(u => u.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
-      console.warn(`Referral unit with name "${trimmedName}" already exists.`);
-      return;
+    const trimmedName = cleanUnitDisplayName(newUnit.name);
+    const normTarget = normalizeUnitName(trimmedName);
+    if (!normTarget) {
+      return { success: false, error: '請輸入有效的轉介單位名稱' };
     }
 
-    const ids = referralUnits.map(u => {
-      const match = u.id.match(/\d+/);
+    const localDup = referralUnits.find((u) => normalizeUnitName(u.name) === normTarget);
+    if (localDup) {
+      return {
+        success: false,
+        error: `系統中已存在相同名稱的轉介單位「${localDup.name}」（ID: ${localDup.id}）`,
+      };
+    }
+
+    let sourceList = referralUnits;
+    if (isFirebaseConfigured()) {
+      try {
+        const snap = await getDocs(collection(db, 'referralUnits'));
+        const cloudList = snap.docs.map((d) => d.data());
+        const cloudDup = cloudList.find((u) => normalizeUnitName(u.name) === normTarget);
+        if (cloudDup) {
+          cloudList.sort((a, b) => (a.id || '').localeCompare(b.id || ''));
+          setReferralUnits(cloudList);
+          localStorage.setItem('local_referral_units', JSON.stringify(cloudList));
+          return {
+            success: false,
+            error: `雲端已存在相同名稱的轉介單位「${cloudDup.name}」（ID: ${cloudDup.id}），已為您同步最新清單！`,
+          };
+        }
+        sourceList = cloudList.length > 0 ? cloudList : referralUnits;
+      } catch (error) {
+        console.error('Error checking referralUnits in Firestore:', error);
+        return { success: false, error: `連線資料庫檢查失敗：${error.message}` };
+      }
+    }
+
+    const ids = sourceList.map((u) => {
+      const match = String(u.id || '').match(/\d+/);
       return match ? parseInt(match[0], 10) : 0;
     });
-    const maxId = ids.length > 0 ? Math.max(...ids) : 0;
-    const newId = `RU${String(maxId + 1).padStart(3, '0')}`;
+    const nextNum = (ids.length > 0 ? Math.max(...ids) : 0) + 1;
+    const newId = `RU${String(nextNum).padStart(3, '0')}`;
+
     const formattedUnit = {
       ...newUnit,
+      name: trimmedName,
       id: newId,
       services: newUnit.services || [],
       serviceAreas: newUnit.serviceAreas || ['新莊區', '三重區', '永和區'],
-      isStopped: newUnit.isStopped || false,
-      hasLetterOfIntent: !!newUnit.hasLetterOfIntent,
+      isStopped: Boolean(newUnit.isStopped),
+      hasLetterOfIntent: Boolean(newUnit.hasLetterOfIntent),
       comments: newUnit.comments || [],
       rating: newUnit.rating || 0,
     };
-
-    const updated = [...referralUnits, formattedUnit];
-    setReferralUnits(updated);
-    localStorage.setItem('local_referral_units', JSON.stringify(updated));
 
     if (isFirebaseConfigured()) {
       try {
         await setDoc(doc(db, 'referralUnits', newId), formattedUnit);
       } catch (error) {
         console.error('Error adding referral unit to Firestore:', error);
+        return { success: false, error: `寫入雲端資料庫失敗：${error.message}` };
       }
     }
+
+    setReferralUnits((prev) => {
+      const base = isFirebaseConfigured() ? sourceList : prev;
+      const updated = [...base.filter((u) => u.id !== newId), formattedUnit].sort((a, b) =>
+        (a.id || '').localeCompare(b.id || '')
+      );
+      localStorage.setItem('local_referral_units', JSON.stringify(updated));
+      return updated;
+    });
+
+    return { success: true, unit: formattedUnit };
   };
 
   const updateReferralUnit = async (id, updatedFields) => {
-    const updated = referralUnits.map((u) => {
-      if (u.id === id) {
-        return { ...u, ...updatedFields };
-      }
-      return u;
-    });
+    const nextFields = { ...updatedFields };
+    if (typeof updatedFields.name === 'string') {
+      const cleaned = cleanUnitDisplayName(updatedFields.name);
+      const norm = normalizeUnitName(cleaned);
+      if (!norm) return { success: false, error: '單位名稱不可為空' };
 
-    setReferralUnits(updated);
-    localStorage.setItem('local_referral_units', JSON.stringify(updated));
+      const localDup = referralUnits.find((u) => u.id !== id && normalizeUnitName(u.name) === norm);
+      if (localDup) {
+        return { success: false, error: `系統中已存在相同名稱的轉介單位「${localDup.name}」（ID: ${localDup.id}）` };
+      }
+      nextFields.name = cleaned;
+    }
 
     if (isFirebaseConfigured()) {
       try {
-        await updateDoc(doc(db, 'referralUnits', id), updatedFields);
+        await updateDoc(doc(db, 'referralUnits', id), nextFields);
       } catch (error) {
         console.error('Error updating referral unit in Firestore:', error);
+        return { success: false, error: `更新雲端資料庫失敗：${error.message}` };
       }
     }
+
+    setReferralUnits((prev) => {
+      const updated = prev.map((u) => (u.id === id ? { ...u, ...nextFields } : u));
+      localStorage.setItem('local_referral_units', JSON.stringify(updated));
+      return updated;
+    });
+
+    return { success: true };
   };
 
   const toggleStopReferralUnit = async (id, currentStopCount = 0) => {

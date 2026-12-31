@@ -3,7 +3,9 @@ import { useUnits } from '../contexts/UnitContext';
 import { useCases } from '../contexts/CaseContext';
 import { useAuth } from '../contexts/AuthContext';
 import { calculateUnitStats, sortUnits } from '../utils/unitSorter';
-import { Search, Plus, Ban, CheckCircle, Calendar, X, Star, Edit3, Trash2, AlertTriangle, Building2, FileText, TrendingUp } from 'lucide-react';
+import { Search, Plus, Ban, CheckCircle, Calendar, X, Star, Edit3, Trash2, AlertTriangle, Building2, FileText, TrendingUp, Download, Loader2 } from 'lucide-react';
+import { exportDispatchUnitsToExcel } from '../utils/unitExcelExporter';
+import { normalizeUnitName, cleanUnitDisplayName } from '../utils/unitNameNormalizer';
 import { SERVICE_CONTENTS, SERVICE_AREAS } from '../constants/dispatchConstants';
 import UnitEditModal from '../components/UnitEditModal';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -54,6 +56,9 @@ export default function Units() {
   const [newRating, setNewRating] = useState(0);
   const [newAuthor, setNewAuthor] = useState('');
   const [newComment, setNewComment] = useState('');
+  const [isSavingUnit, setIsSavingUnit] = useState(false);
+  const [addErrorMsg, setAddErrorMsg] = useState('');
+  const [toastNotice, setToastNotice] = useState(null);
 
   // 篩選狀態 (服務與區域皆支援複選)
   const [selectedServiceFilters, setSelectedServiceFilters] = useState(['ALL']);
@@ -158,22 +163,26 @@ export default function Units() {
     u.name.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  // 檢查新增單位名稱是否重複
-  const trimmedNewName = newName.trim();
-  const isDuplicateNewName = trimmedNewName !== '' && units.some(
-    (u) => u.name.trim().toLowerCase() === trimmedNewName.toLowerCase()
+  // 檢查新增單位名稱是否重複 (忽略半形/全形空白、隱藏字元與台/臺差異)
+  const trimmedNewName = cleanUnitDisplayName(newName);
+  const normalizedNewName = normalizeUnitName(trimmedNewName);
+  const isDuplicateNewName = normalizedNewName !== '' && units.some(
+    (u) => normalizeUnitName(u.name) === normalizedNewName
   );
 
-  // 處理新增單位
-  const handleAddUnit = (e) => {
+  // 處理新增單位 (等待資料庫寫入確認並給予成功/失敗回饋)
+  const handleAddUnit = async (e) => {
     e.preventDefault();
-    if (!trimmedNewName) return;
+    if (!trimmedNewName || isSavingUnit) return;
 
     if (isDuplicateNewName) {
-      alert(`系統中已存在相同名稱的單位「${trimmedNewName}」，請勿重複新增！`);
+      setAddErrorMsg(`系統中已存在相同名稱的單位「${trimmedNewName}」，請勿重複新增！`);
       return;
     }
-    
+
+    setIsSavingUnit(true);
+    setAddErrorMsg('');
+
     const initialComments = [];
     if (newAuthor.trim() && newComment.trim()) {
       initialComments.push({
@@ -182,9 +191,9 @@ export default function Units() {
         timestamp: new Date().toISOString(),
       });
     }
-    
-    addUnit({
-      name: newName,
+
+    const result = await addUnit({
+      name: trimmedNewName,
       services: newServices,
       serviceAreas: newServiceAreas,
       isStopped: newIsStopped,
@@ -192,8 +201,21 @@ export default function Units() {
       rating: newRating,
       comments: initialComments,
     });
-    
-    // 重設狀態
+
+    setIsSavingUnit(false);
+
+    if (!result || !result.success) {
+      setAddErrorMsg(result?.error || '儲存單位失敗，請檢查網路後重試！');
+      return;
+    }
+
+    const createdUnit = result.unit;
+    const hasActiveFilters =
+      Boolean(searchTerm.trim()) ||
+      !selectedAreaFilters.includes('ALL') ||
+      !selectedServiceFilters.includes('ALL');
+
+    // 重設狀態並關閉彈窗
     setNewName('');
     setNewServices(['BA']);
     setNewServiceAreas(['新莊區', '三重區', '永和區']);
@@ -202,7 +224,30 @@ export default function Units() {
     setNewRating(0);
     setNewAuthor('');
     setNewComment('');
+    setAddErrorMsg('');
     setIsAddOpen(false);
+
+    // 顯示儲存成功提醒（附一鍵定位功能，避免因排序/篩選誤以為未儲存）
+    setToastNotice({
+      type: 'success',
+      title: '單位儲存成功！',
+      message: `已成功建立「${createdUnit.name}」（ID: ${createdUnit.id}）並寫入系統。${
+        hasActiveFilters ? '（目前畫面有套用篩選或搜尋，可點擊「立即定位查看」）' : ''
+      }`,
+      locateUnitName: createdUnit.name,
+    });
+  };
+
+  // 匯出派案單位 Excel 總表（便於篩選尚未輸入系統的單位）
+  const handleExportAllUnitsExcel = () => {
+    const allStatsUnits = sortUnits(calculateUnitStats(units, cases));
+    const { fileName, count } = exportDispatchUnitsToExcel(allStatsUnits, { scopeLabel: '全部' });
+    setToastNotice({
+      type: 'success',
+      title: '單位總表匯出成功！',
+      message: `已下載 ${fileName}（共 ${count} 家單位）。`,
+      locateUnitName: null,
+    });
   };
 
   const handleServiceChange = (service) => {
@@ -310,18 +355,74 @@ export default function Units() {
         </div>
       </div>
 
+      {/* 儲存 / 匯出成功通知橫幅 */}
+      {toastNotice && (
+        <div
+          role="status"
+          className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl border shadow-sm animate-in fade-in duration-200 ${
+            toastNotice.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold mr-1.5">{toastNotice.title}</span>
+              <span>{toastNotice.message}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            {toastNotice.locateUnitName && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAreaFilters(['ALL']);
+                  setSelectedServiceFilters(['ALL']);
+                  setSearchTerm(toastNotice.locateUnitName);
+                }}
+                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap"
+              >
+                立即定位查看
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setToastNotice(null)}
+              className="p-1 text-emerald-700 hover:bg-emerald-100 rounded-lg transition cursor-pointer"
+              title="關閉通知"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 頂部操作列 */}
       <div className="flex flex-col sm:flex-row justify-between items-center bg-[#f8fafc] border border-slate-200 rounded-xl p-3 mb-4 gap-4">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={() => setIsAddOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold rounded-lg text-sm transition shadow-sm cursor-pointer"
+            onClick={() => {
+              setAddErrorMsg('');
+              setIsAddOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold rounded-lg text-sm transition shadow-sm cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 text-purple-600" />
             新增合作單位
           </button>
-          
-          <div className="px-3 py-1.5 bg-emerald-50 border border-emerald-250 rounded-xl text-xs font-bold text-emerald-700 flex items-center gap-1.5 shadow-sm">
+
+          <button
+            type="button"
+            onClick={handleExportAllUnitsExcel}
+            className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-sm transition shadow-sm cursor-pointer whitespace-nowrap"
+            title="匯出目前系統中所有派案合作單位總表 (.xlsx)，便於篩選比對尚未登錄之單位"
+          >
+            <Download className="w-4 h-4" />
+            匯出單位總表 (.xlsx)
+          </button>
+
+          <div className="px-3 py-1.5 bg-emerald-50 border border-emerald-250 rounded-xl text-xs font-bold text-emerald-700 flex items-center gap-1.5 shadow-sm whitespace-nowrap">
             <span className="w-2 h-2 rounded-full bg-emerald-500" />
             <span>BA 內轉率：</span>
             <span className="font-mono text-sm font-black">{internalRate}%</span>
@@ -444,17 +545,17 @@ export default function Units() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#f1f5f9] border-b border-slate-200 text-xs font-bold text-slate-650 uppercase">
-                <th className="px-6 py-4 text-center w-16">順位</th>
-                <th className="px-6 py-4">單位名稱</th>
-                <th className="px-6 py-4 text-center">服務內容</th>
-                <th className="px-6 py-4 text-center">總派案</th>
-                <th className="px-6 py-4 text-center">成功輪派</th>
-                <th className="px-6 py-4 text-center">指定本單位</th>
-                <th className="px-6 py-4 text-center">指定它單位</th>
-                <th className="px-6 py-4 text-center">違規停派</th>
-                <th className="px-6 py-4">最後成功接案日</th>
-                <th className="px-6 py-4 text-center">意向書簽署</th>
-                <th className="px-6 py-4 text-right">合作狀態 / 操作</th>
+                <th className="px-4 py-4 text-center w-14 whitespace-nowrap">順位</th>
+                <th className="px-4 py-4 min-w-[240px] whitespace-nowrap">單位名稱</th>
+                <th className="px-4 py-4 text-center min-w-[130px] whitespace-nowrap">服務內容</th>
+                <th className="px-3 py-4 text-center whitespace-nowrap">總派案</th>
+                <th className="px-3 py-4 text-center whitespace-nowrap">成功輪派</th>
+                <th className="px-3 py-4 text-center whitespace-nowrap">指定本單位</th>
+                <th className="px-3 py-4 text-center whitespace-nowrap">指定它單位</th>
+                <th className="px-3 py-4 text-center whitespace-nowrap">違規停派</th>
+                <th className="px-4 py-4 whitespace-nowrap">最後成功接案日</th>
+                <th className="px-3 py-4 text-center whitespace-nowrap">意向書簽署</th>
+                <th className="px-4 py-4 text-right whitespace-nowrap">合作狀態 / 操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -478,14 +579,15 @@ export default function Units() {
                           : 'hover:bg-slate-50/50'
                       }`}
                     >
-                      <td className="px-6 py-4 text-center font-bold text-slate-500">
+                      <td className="px-4 py-4 text-center font-bold text-slate-500 whitespace-nowrap">
                         {displayIndex}
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-850">
-                            {u.name}
-                          </span>
+                      <td className="px-4 py-4 min-w-[240px] max-w-[320px]">
+                        <div className="font-semibold text-slate-850 leading-snug break-words">
+                          {u.name}
+                        </div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-xs text-slate-400 font-mono">ID: {u.id}</span>
                           {u.rating > 0 && (
                             <div className="flex gap-0.5" title={`${u.rating}星級優秀單位`}>
                               {Array.from({ length: u.rating }).map((_, i) => (
@@ -494,40 +596,37 @@ export default function Units() {
                             </div>
                           )}
                         </div>
-                        <div className="text-xs text-slate-400 mt-0.5">
-                          ID: {u.id}
-                        </div>
                       </td>
-                      <td className="px-6 py-4 text-center">
-                        <div className="flex justify-center gap-1">
+                      <td className="px-4 py-4 text-center min-w-[130px]">
+                        <div className="flex flex-wrap justify-center gap-1">
                           {u.services.map((s) => (
                             <span
                               key={s}
-                              className="px-1.5 py-0.5 bg-slate-100 text-slate-650 rounded-md text-[10px] font-bold"
+                              className="px-1.5 py-0.5 bg-slate-100 text-slate-650 rounded-md text-[10px] font-bold whitespace-nowrap"
                             >
                               {s}
                             </span>
                           ))}
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-center font-medium text-slate-700">
+                      <td className="px-3 py-4 text-center font-medium text-slate-700 whitespace-nowrap">
                         {u.dispatchCount || 0}
                       </td>
-                      <td className="px-6 py-4 text-center font-bold text-purple-600">
+                      <td className="px-3 py-4 text-center font-bold text-purple-600 whitespace-nowrap">
                         {u.successCount || 0}
                       </td>
-                      <td className="px-6 py-4 text-center font-medium text-slate-700">
+                      <td className="px-3 py-4 text-center font-medium text-slate-700 whitespace-nowrap">
                         {u.designatedThis || 0}
                       </td>
-                      <td className="px-6 py-4 text-center font-medium text-slate-700">
+                      <td className="px-3 py-4 text-center font-medium text-slate-700 whitespace-nowrap">
                         {u.designatedOther || 0}
                       </td>
-                      <td className="px-6 py-4 text-center font-medium text-rose-500">
+                      <td className="px-3 py-4 text-center font-medium text-rose-500 whitespace-nowrap">
                         {u.stopCount || 0}
                       </td>
-                      <td className="px-6 py-4 text-slate-500 text-xs">
+                      <td className="px-4 py-4 text-slate-500 text-xs whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span>
                             {u.latestSuccessTime
                               ? new Date(u.latestSuccessTime).toLocaleString('zh-TW', {
@@ -541,7 +640,7 @@ export default function Units() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-center">
+                      <td className="px-3 py-4 text-center whitespace-nowrap">
                         <label className="inline-flex items-center justify-center cursor-pointer select-none" title={u.hasLetterOfIntent ? "已簽署意向書 (點擊可切換)" : "未簽署意向書 (點擊可切換)"}>
                           <input
                             type="checkbox"
@@ -551,24 +650,24 @@ export default function Units() {
                           />
                         </label>
                       </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex justify-end gap-2 items-center">
+                      <td className="px-4 py-4 text-right whitespace-nowrap">
+                        <div className="flex justify-end gap-1.5 items-center flex-nowrap">
                           <button
                             onClick={() => setEditingUnit(u)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded-xl text-xs font-semibold hover:shadow-sm transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded-xl text-xs font-semibold hover:shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
                             title="編輯單位"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            <Edit3 className="w-3.5 h-3.5 shrink-0" />
                             編輯
                           </button>
                           
                           {isAdmin && (
                             <button
                               onClick={() => handleOpenAdminEdit(u)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-750 border border-amber-200 rounded-xl text-xs font-semibold hover:shadow-sm transition cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-750 border border-amber-200 rounded-xl text-xs font-semibold hover:shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
                               title="管理員編輯數據"
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
+                              <Edit3 className="w-3.5 h-3.5 shrink-0" />
                               管理員編輯
                             </button>
                           )}
@@ -580,7 +679,7 @@ export default function Units() {
                                   toggleStopUnit(u.id, u.stopCount);
                                 }
                               }}
-                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold shadow-sm transition-all border cursor-pointer ${
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold shadow-sm transition-all border cursor-pointer whitespace-nowrap shrink-0 ${
                                 u.isStopped
                                   ? 'bg-rose-50 border-rose-250 text-rose-600 hover:bg-rose-100'
                                   : 'bg-emerald-50 border-emerald-250 text-emerald-600 hover:bg-emerald-100'
@@ -588,19 +687,19 @@ export default function Units() {
                             >
                               {u.isStopped ? (
                                 <>
-                                  <Ban className="w-3.5 h-3.5" />
+                                  <Ban className="w-3.5 h-3.5 shrink-0" />
                                   停派中 (點擊啟用)
                                 </>
                               ) : (
                                 <>
-                                  <CheckCircle className="w-3.5 h-3.5" />
+                                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                                   啟用中 (點擊停派)
                                 </>
                               )}
                             </button>
                           ) : (
                             <span
-                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 ${
                                 u.isStopped
                                   ? 'bg-rose-50 border-rose-250 text-rose-600'
                                   : 'bg-emerald-50 border-emerald-250 text-emerald-600'
@@ -608,12 +707,12 @@ export default function Units() {
                             >
                               {u.isStopped ? (
                                 <>
-                                  <Ban className="w-3.5 h-3.5" />
+                                  <Ban className="w-3.5 h-3.5 shrink-0" />
                                   停派中
                                 </>
                               ) : (
                                 <>
-                                  <CheckCircle className="w-3.5 h-3.5" />
+                                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                                   啟用中
                                 </>
                               )}
@@ -622,10 +721,10 @@ export default function Units() {
 
                           <button
                             onClick={() => setDeletingUnit(u)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-semibold hover:shadow-sm transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-semibold hover:shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
                             title="刪除單位"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
                             刪除
                           </button>
                         </div>
@@ -795,24 +894,36 @@ export default function Units() {
                 />
               </div>
 
+              {addErrorMsg && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+                  <span>{addErrorMsg}</span>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 mt-4 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl transition text-xs font-semibold"
+                  disabled={isSavingUnit}
+                  onClick={() => {
+                    setAddErrorMsg('');
+                    setIsAddOpen(false);
+                  }}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl transition text-xs font-semibold disabled:opacity-50"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  disabled={isDuplicateNewName}
-                  className={`px-5 py-2 rounded-xl text-xs font-semibold shadow-md transition ${
-                    isDuplicateNewName
+                  disabled={isDuplicateNewName || isSavingUnit}
+                  className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-semibold shadow-md transition ${
+                    isDuplicateNewName || isSavingUnit
                       ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
                       : 'bg-purple-600 hover:bg-purple-700 text-white cursor-pointer'
                   }`}
                 >
-                  確認建立
+                  {isSavingUnit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {isSavingUnit ? '儲存中...' : '確認建立'}
                 </button>
               </div>
             </form>

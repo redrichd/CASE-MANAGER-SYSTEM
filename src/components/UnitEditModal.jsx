@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, Save, Plus, Star, AlertTriangle } from 'lucide-react';
 import { useUnits } from '../contexts/UnitContext';
 import { SERVICE_CONTENTS, SERVICE_AREAS } from '../constants/dispatchConstants';
+import { normalizeUnitName, cleanUnitDisplayName } from '../utils/unitNameNormalizer';
 
 export default function UnitEditModal({ unit, isOpen, onClose }) {
   const { units, updateUnit, addComment } = useUnits();
@@ -16,10 +17,11 @@ export default function UnitEditModal({ unit, isOpen, onClose }) {
   const [author, setAuthor] = useState('');
   const [comment, setComment] = useState('');
 
-  // 檢查是否與其他單位名稱重複
-  const trimmedName = name.trim();
-  const isDuplicateName = trimmedName !== '' && units?.some(
-    (u) => u.id !== unit?.id && u.name.trim().toLowerCase() === trimmedName.toLowerCase()
+  // 檢查是否與其他單位名稱重複 (忽略所有空白、隱藏字元與台/臺差異)
+  const trimmedName = cleanUnitDisplayName(name);
+  const normalizedName = normalizeUnitName(trimmedName);
+  const isDuplicateName = normalizedName !== '' && units?.some(
+    (u) => u.id !== unit?.id && normalizeUnitName(u.name) === normalizedName
   );
 
   const handleServiceToggle = (code) => {
@@ -34,13 +36,17 @@ export default function UnitEditModal({ unit, isOpen, onClose }) {
     );
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!trimmedName) return;
     if (isDuplicateName) {
       alert(`系統中已存在其他名稱為「${trimmedName}」的合作單位，名稱不可重複！`);
       return;
     }
-    updateUnit(unit.id, { name: trimmedName, services, serviceAreas, isStopped, hasLetterOfIntent, rating });
+    const result = await updateUnit(unit.id, { name: trimmedName, services, serviceAreas, isStopped, hasLetterOfIntent, rating });
+    if (result && result.success === false) {
+      alert(result.error || '更新單位失敗，請重試！');
+      return;
+    }
     onClose();
   };
 

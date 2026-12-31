@@ -1,32 +1,34 @@
-# 實作計畫書：長照個案派案管理系統
+# 實作計畫書：悠康A單位個案管理系統
 
-**分支**: `[001-case-dispatch]` | **日期**: 2026-06-03 | **規格書**: [spec.md](file:///C:/Users/redri/Downloads/ANTIGRAVITY/Case%20Manager%20System/specs/001-case-dispatch/spec.md)
+**分支**: `[001-case-dispatch]` | **日期**: 2026-06-03 ｜ **最後更新**: 2026-12-31 | **規格書**: [spec.md](file:///C:/Users/redri/Downloads/ANTIGRAVITY/Case%20Manager%20System/specs/001-case-dispatch/spec.md)
 
 **輸入**: 來自 `/specs/[001-case-dispatch]/spec.md` 的功能規格書
 
 ## 摘要
 
-本計畫旨在實作長照個案派案管理系統，主要提供自動化時效計算、公平輪排演算法以及基於 Gemini API 的智慧撰寫輔助功能。前端採用 React 與 Tailwind CSS，資料以 In-Memory 方式暫存，並透過 Context API 統一管理狀態。
+本計畫旨在實作「悠康A單位個案管理系統」，提供自動化時效計算（0.5 工作天為單位與 3 天異常追蹤）、公平輪排演算法、派案與轉介單位治理（含意向書管理、雲端即時同名防呆與 `.xlsx` 總表匯出）、五大月報表精準自動產製（Google Apps Script 單次產製 Google Sheet 連結與 Excel 下載）以及基於 Gemini API 的智慧撰寫輔助功能。前端採用 React 19 與 Tailwind CSS v4，資料持久化採用 Firebase Firestore（具 LocalStorage 離線 Fallback）。
 
 ## 技術上下文
 
-**語言與版本**: Javascript
+**語言與版本**: JavaScript (ES Modules)
 
-**主要依賴項**: React, TailwindCSS, Lucide React, @google/generative-ai
+**主要依賴項**: React 19, TailwindCSS v4, Lucide React, Firebase Firestore, @google/generative-ai, SheetJS (`xlsx`)
 
-**儲存方案**: 前端 In-Memory (React Context API)
+**儲存方案**: Firebase Firestore (`cases`, `units`, `referralUnits`, `staff`) 搭配 LocalStorage Fallback 與 React Context API
 
-**測試框架**: Vitest 或 Jest (搭配 React Testing Library)
+**外部整合**: Google Apps Script Web App (`docs/reportExportGAS.gs`) 複製雲端 5-Tab 範本產製 Google Sheet 與 `.xlsx`
 
-**目標平台**: 現代桌面瀏覽器 (Chrome/Safari)
+**測試框架**: Vitest 搭配 React Testing Library (11 測試檔 / 51 項測試)
+
+**目標平台**: 現代桌面瀏覽器 (Chrome/Edge/Safari)，部署於 Firebase Hosting (GitHub Actions CI/CD)
 
 **專案類型**: 網頁應用程式 (前端單頁應用)
 
-**效能目標**: 列表排序與操作響應時間 < 500ms
+**效能目標**: 列表排序與操作響應時間 < 500ms，單位總表匯出 < 2s
 
 **約束與限制**: AI 生成回覆延遲 < 5 秒
 
-**規模/範疇**: 支援約 500 筆個案與 50 個單位資料於前端狀態
+**規模/範疇**: 支援 500+ 筆個案與 300+ 家合作／轉介單位資料即時篩選與協同維護
 
 ## 憲法檢測 (Constitution Check)
 
@@ -57,12 +59,14 @@ specs/001-case-dispatch/
 
 ```text
 src/
-├── components/          # 共用 UI 元件 (表單、按鈕、對話框)
-├── contexts/            # React Context (CaseContext, UnitContext)
-├── pages/               # 主要視圖 (ActiveCases, ClosedCases, Units)
-├── services/            # 外部整合 (AiService)
-├── utils/               # 純函式工具 (deadlineCalculator, sorter)
-└── hooks/               # 自訂 Hooks
+├── components/          # 共用 UI 元件 (CaseForm, ConfirmDialog, ReportExportModal, UnitEditModal, ReferralUnitEditModal)
+├── constants/           # 共用常數 (dispatchConstants: 派案類別、服務碼別、區域、轉介分類)
+├── contexts/            # React Context (AuthContext, CaseContext, UnitContext, StaffContext)
+├── pages/               # 主要視圖 (ActiveCases, ClosedCases, Units, ReferralUnits, Staff)
+├── services/            # 外部整合 (aiService, firebase, geminiClient, reportExportService)
+└── utils/               # 純函式工具 (deadlineCalculator, unitSorter, twCalendar, dateTimeParser, unitExcelExporter, unitNameNormalizer)
+docs/
+└── reportExportGAS.gs   # Google Apps Script 5-Tab 雲端月報表產製腳本
 tests/
 ├── unit/                # 邏輯層單元測試
 └── integration/         # 元件整合測試
