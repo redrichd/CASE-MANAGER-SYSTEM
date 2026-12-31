@@ -89,8 +89,12 @@ describe('Units Page Integration Test', () => {
     // Find the first unit row (e.g. U001)
     const unitRow = screen.getByText('ID: U001').closest('tr');
     
-    // Click "管理員編輯"
-    const adminEditBtn = within(unitRow).getByRole('button', { name: '管理員編輯' });
+    // Open "更多操作" menu and click "管理員編輯"
+    const moreBtn = within(unitRow).getByRole('button', { name: '更多操作' });
+    await act(async () => {
+      fireEvent.click(moreBtn);
+    });
+    const adminEditBtn = screen.getByRole('menuitem', { name: '管理員編輯' });
     await act(async () => {
       fireEvent.click(adminEditBtn);
     });
@@ -135,9 +139,12 @@ describe('Units Page Integration Test', () => {
     expect(cellsBeforeReset[6].textContent).toBe('3');
     expect(cellsBeforeReset[7].textContent).toBe('1');
 
-    // Re-open Admin Edit
+    // Re-open Admin Edit via "更多操作" menu
     await act(async () => {
-      fireEvent.click(adminEditBtn);
+      fireEvent.click(within(unitRow).getByRole('button', { name: '更多操作' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: '管理員編輯' }));
     });
 
     // Re-query inputs since the modal was closed and reopened
@@ -179,8 +186,12 @@ describe('Units Page Integration Test', () => {
     const unitRow = screen.getByText('ID: U003').closest('tr');
     expect(screen.getByText('萬華社區關懷協會')).toBeInTheDocument();
 
-    // Click "刪除" button in U003 row
-    const deleteBtn = within(unitRow).getByRole('button', { name: '刪除' });
+    // Open "更多操作" menu in U003 row and click "刪除"
+    const moreBtn = within(unitRow).getByRole('button', { name: '更多操作' });
+    await act(async () => {
+      fireEvent.click(moreBtn);
+    });
+    const deleteBtn = screen.getByRole('menuitem', { name: '刪除' });
     await act(async () => {
       fireEvent.click(deleteBtn);
     });

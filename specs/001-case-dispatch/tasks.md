@@ -181,6 +181,7 @@
 - [x] T047 [US7] 安裝 `xlsx` 並實作 `src/utils/unitExcelExporter.js`，於派案單位與轉介單位頁面新增一鍵匯出 `.xlsx` 單位總表按鈕（含自動欄寬與 Excel 篩選）
 - [x] T048 [US7] 實作 `src/utils/unitNameNormalizer.js`（去空白／隱藏字元、統一臺→台與全半形括號），並於 `src/contexts/UnitContext.jsx` 實作寫入前 Firestore 雲端即時同名鎖、雲端最大 ID + 1 防撞與 `referralUnits` 啟動同步載入
 - [x] T049 [US7] 於 `src/pages/Units.jsx` 與 `src/pages/ReferralUnits.jsx` 實作新增單位儲存中狀態、雲端寫入確認、綠色成功通知橫幅與「立即定位查看」功能，驗證全部 11 測試檔 / 51 項測試 100% 通過
+- [x] T050 [US7] 於 `src/pages/Units.jsx` 採用方案 C 精簡操作欄（常駐「編輯」「啟用/停派」，將「管理員編輯」「刪除」收進 fixed 定位「⋯」更多選單防裁切與防誤刪）並同步更新 `tests/integration/unitsPage.test.jsx`
 
 ---
 
